@@ -1,466 +1,308 @@
-<div align="center">
+# HN-Link
 
-# 🔥 HN-Link (v2.0.0)
+[![Version](https://img.shields.io/badge/version-2.0.0--rc3-blue.svg)](CHANGELOG.md)
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](https://python.org)
+[![Tests](https://img.shields.io/badge/tests-68%20passed-success.svg)](tests/)
+[![Security](https://img.shields.io/badge/encryption-AES--256--GCM-green.svg)](src/credential_store.py)
 
-### Turn Hacker News into LinkedIn Virality — On Autopilot
+> Automated Hacker News to LinkedIn publishing platform with AI ghostwriting, atomic deduplication, and flexible human-in-the-loop or machine-authorized publishing.
 
-<p>
-  <strong>Discover trending Hacker News stories, transform them into engaging LinkedIn posts with AI, review them in Telegram, and publish with a single tap.</strong>
-</p>
-
-[![Version](https://img.shields.io/badge/Version-2.0.0-blue?style=for-the-badge)](CHANGELOG.md)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
-[![Telegram](https://img.shields.io/badge/Telegram-Bot-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://core.telegram.org/bots)
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-API-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://developer.linkedin.com)
-[![OpenRouter](https://img.shields.io/badge/OpenRouter-AI-7C3AED?style=for-the-badge)](https://openrouter.ai)
-[![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
-
-<p>
-<a href="#-features">Features</a> •
-<a href="#-how-it-works">Workflow</a> •
-<a href="#-getting-started">Getting Started</a> •
-<a href="UPGRADE_GUIDE.md">Upgrade Guide</a> •
-<a href="CHANGELOG.md">Changelog</a> •
-<a href="#-faq">FAQ</a>
-</p>
-
-> **Stop writing LinkedIn posts manually. Let AI do the boring part. You just approve and publish.**
+HN-Link discovers trending engineering discussions on Hacker News, extracts full article content and Open Graph media, drafts algorithm-optimized LinkedIn posts via OpenRouter AI models, and coordinates publication across interactive and programmatic interfaces.
 
 ---
 
-<img src="assets/demo.gif" alt="HNLINK Demo" width="900"/>
+## Publishing Authorization Models
 
-</div>
+HN-Link strictly separates discovery and drafting from publishing, supporting two distinct authorization models:
 
----
-
-# 💡 Why HNLINK?
-
-Every day, Hacker News surfaces some of the best discussions in tech.
-
-You read an article, think *"I should post about this on LinkedIn,"* then spend the next 20 minutes:
-
-* Writing a hook
-* Rewriting paragraphs
-* Finding hashtags
-* Looking for an image
-* Editing the formatting
-* Wondering whether it's good enough
-
-Eventually you either publish something average...
-
-...or don't publish anything at all.
-
-**HNLINK automates everything except the final decision.**
-
-You stay in control while AI handles the repetitive work.
-
----
-
-# ✨ Features
-
-* 🔥 Fetch trending Hacker News stories
-* 📖 Extract complete article content
-* 🖼 Automatically download the featured image
-* 🤖 Generate high-quality LinkedIn posts with AI
-* 📱 Review posts inside Telegram with fail-closed authorization
-* ✅ One-tap atomic approval workflow (TOCTOU double-post prevention)
-* 💼 Publish directly to LinkedIn with automated 401 OAuth token refresh
-* 🚫 Prevent duplicate posts with SQLite history and atomic webhook claims
-* 🔒 Security-hardened Flask API with constant-time authentication and idempotency
-* 🛡️ Safe CLI with mutually exclusive flags and individual post confirmation
-* ⚡ Powered by OpenRouter
-* 🐳 Docker ready
-* ☁️ Free deployment on Hugging Face Spaces
-
----
-
-# 🚀 What Happens?
-
-```text
-1. Fetch Hacker News
-        │
-        ▼
-2. Extract Article + Image
-        │
-        ▼
-3. AI Writes LinkedIn Post
-        │
-        ▼
-4. Send to Telegram
-        │
-   ┌────┴────┐
-   │         │
-Approve    Skip
-   │         │
-   ▼         ▼
-LinkedIn   Archive
-```
-
----
-
-# ⚙️ How It Works
+1. **Human-Approved Workflows (Interactive):**
+   - **CLI Mode (`--publish`):** Requires an active interactive terminal (TTY) and prompts for explicit post-by-post human confirmation (`[y/N]`).
+   - **Telegram Bot:** Sends drafts to authorized administrators on Telegram; posts are published only when an administrator taps `[ ✅ Post to LinkedIn ]`.
+2. **Machine-Authorized Workflows (Programmatic):**
+   - **Flask REST API (`/pipeline/post-to-linkedin`):** Programmatic endpoint that allows external services, microservices, and scripts to publish without interactive human prompting, provided they supply valid bearer authentication (`HN_LINK_API_KEY`) and an atomic idempotency key.
+   - **n8n Automation Bridge:** Orchestrates scheduled, end-to-end publishing pipelines autonomously when configured with valid API tokens.
 
 ```mermaid
 flowchart LR
+    HN["Hacker News API\n(top & rising stories)"] --> Ingestion["HNFetcher\n(ThreadPool + Tenacity)"]
+    Ingestion --> Extraction["ContentExtractor\n(lxml + BeautifulSoup + OG Media)"]
+    Extraction --> Generation["PostGenerator\n(OpenRouter LLM + Fallbacks)"]
 
-A[Hacker News API]
---> B[Article Extractor]
+    Generation --> Gate{Publishing Model}
 
-B --> C[Image Extractor]
+    subgraph HumanApproved ["Human-Approved (Interactive)"]
+        CLI["CLI Pipeline\n(Individual [y/N] prompt)"]
+        TG["Telegram Bot\n(Inline tap approval)"]
+    end
 
-C --> D[OpenRouter AI]
+    subgraph MachineAuthorized ["Machine-Authorized (Programmatic)"]
+        API["Flask REST API\n(Bearer / X-API-Key auth)"]
+        N8N["n8n Workflow\n(Webhook bridge)"]
+    end
 
-D --> E[Telegram Bot]
+    Gate -->|Manual Review| HumanApproved
+    Gate -->|Authenticated Trigger| MachineAuthorized
 
-E -->|Approve| F[LinkedIn API]
+    HumanApproved --> Publish["LinkedInPoster\n(UGC API v2)"]
+    MachineAuthorized --> Publish
 
-E -->|Skip| G[Discard]
+    Publish --> State[("HistoryTracker\n(SQLite WAL + Claims)")]
+    Publish <--> Creds[("SecureCredentialStore\n(AES-256-GCM)")]
 ```
 
 ---
 
-# 🧠 Why The AI Output Works
+## Features
 
-HNLINK isn't just summarizing articles.
-
-It follows a repeatable structure designed for professional social media.
-
-Every generated post includes:
-
-* 🎣 Attention-grabbing opening hook
-* 📖 Short readable paragraphs
-* 🧠 Key insights instead of article summaries
-* 📈 Three-level hashtag strategy
-* 💬 Conversation-starting ending
-* 🚫 No Markdown
-* 🚫 No URLs
-* 📸 Original article image
-
-The result is content that's ready to paste directly onto LinkedIn.
+- **Automated Curation & Ingestion:** Concurrently samples top and fast-rising stories from the Hacker News Firebase REST API with exponential backoff retries.
+- **Defensive Content Extraction:** Cleans and parses semantic article text with `lxml` and `BeautifulSoup`, resolving Open Graph images and handling paywalls gracefully.
+- **AI Ghostwriting Engine:** Produces mobile-first LinkedIn copy with punchy hooks, takeaways, debate closers, and multi-tier hashtags using OpenRouter with automatic model fallback cascades.
+- **Human-in-the-Loop Review Gate:** Supports multiple operational review interfaces:
+  - **Interactive CLI:** Terminal preview by default; interactive prompt per post before publication.
+  - **Telegram Bot:** Real-time mobile approval interface with inline buttons and image previews.
+  - **Flask REST API:** Authenticated microservice with constant-time token verification.
+  - **n8n Workflow:** Scheduled enterprise orchestration with webhook routing.
+- **Atomic Concurrency & Deduplication:** SQLite database in WAL mode with persistent idempotency claims preventing duplicate posts or race conditions across concurrent reviewers.
+- **Standard Authenticated Encryption:** Rotated LinkedIn OAuth tokens are encrypted at rest using AES-256-GCM with fresh 12-byte nonces and restricted owner-only permissions (`0600`).
 
 ---
 
-# 📸 Example Output
+## Prerequisites
 
-```
-Most developers are optimizing the wrong thing.
-
-A Hacker News discussion today highlighted a startup that
-reduced infrastructure costs by nearly 80%.
-
-Not by switching cloud providers.
-
-Not by adding more engineers.
-
-They simply questioned one assumption everyone else accepted.
-
-Sometimes the biggest improvements come from deleting,
-not adding.
-
-What's one engineering decision you've changed your mind about recently?
-
-#SoftwareEngineering
-#Programming
-#Startups
-#HackerNews
-```
+- **Python:** Version 3.10 or higher.
+- **OpenRouter API Key:** Required for AI content generation ([openrouter.ai](https://openrouter.ai)).
+- **LinkedIn Developer Credentials:** Required for publishing (`LINKEDIN_ACCESS_TOKEN` and `LINKEDIN_PERSON_URN`).
+- **Telegram Bot Token:** Required only when using the Telegram review bot interface.
 
 ---
 
-# 🛠 Tech Stack
+## Getting Started
 
-| Technology       | Purpose            |
-| ---------------- | ------------------ |
-| Python           | Core application   |
-| OpenRouter       | AI generation      |
-| Telegram Bot API | Review workflow    |
-| LinkedIn API     | Publishing         |
-| Hacker News API  | Story source       |
-| BeautifulSoup    | Article extraction |
-| Requests         | Networking         |
-| SQLite           | History tracking   |
-| Docker           | Deployment         |
+### 1. Installation
 
----
-
-# 🚀 Getting Started
-
-## Requirements
-
-* Python 3.10+
-* OpenRouter API Key
-* LinkedIn Developer App
-* Telegram Bot
-* LinkedIn Access Token
-
----
-
-## Installation
+Clone the repository and set up an isolated virtual environment:
 
 ```bash
-git clone https://github.com/Lumacodes/HNLINK.git
-
+git clone https://github.com/shewiser/HNLINK.git
 cd HNLINK
+git checkout security-hardening
 
-python -m venv .venv
-
+python3 -m venv .venv
 source .venv/bin/activate
-
+pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
----
+### 2. Configuration
 
-## Configuration
+Initialize your local environment file:
 
 ```bash
 cp .env.example .env
 ```
 
-Fill the environment variables.
+Edit `.env` to configure your API keys and security settings:
 
 ```env
-OPENROUTER_API_KEY=sk-or-...
+# Required for AI generation:
+OPENROUTER_API_KEY=sk-or-v1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-LINKEDIN_ACCESS_TOKEN=your_token
-
+# Required for LinkedIn publishing:
+LINKEDIN_ACCESS_TOKEN=AQXxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 LINKEDIN_PERSON_URN=urn:li:person:xxxxxxxx
 
-TELEGRAM_BOT_TOKEN=xxxxxxxx
+# Required for Flask REST API:
+HN_LINK_API_KEY=generate_a_secure_32_character_token_here
 
-TELEGRAM_CHAT_ID=xxxxxxxx
+# Required for Telegram bot mode:
+TELEGRAM_BOT_TOKEN=123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ
+TELEGRAM_ALLOWED_USERS=123456789
+
+# Optional: Master encryption key for headless deployments (Docker, CI)
+HN_LINK_ENCRYPTION_KEY=generate_a_secure_32_byte_hex_key_here
+```
+
+> [!TIP]
+> Generate secure random tokens and keys with Python:
+> ```bash
+> python3 -c "import secrets; print(secrets.token_hex(32))"
+> ```
+
+### 3. Verification
+
+Run the automated test suite to verify your environment:
+
+```bash
+pytest -v tests
 ```
 
 ---
 
-## Environment Variables
+## Operational Workflows
 
-| Variable | Required | Default | Description |
-| -------- | -------- | ------- | ----------- |
-| `OPENROUTER_API_KEY` | ✅ | *None* | OpenRouter API key for AI post generation |
-| `LINKEDIN_ACCESS_TOKEN` | ✅ (for posting) | `""` | LinkedIn OAuth token (60-day lifespan) |
-| `LINKEDIN_PERSON_URN` | ✅ (for posting) | `""` | LinkedIn member profile URN (`urn:li:person:<id>`) |
-| `TELEGRAM_BOT_TOKEN` | ✅ (Telegram mode) | `""` | Telegram Bot token from @BotFather |
-| `TELEGRAM_ALLOWED_USERS` | ✅ (Telegram mode) | `""` | Authorized user ID allowlist (fail-closed if unset) |
-| `TELEGRAM_ALLOWED_CHATS` | Optional | `""` | Authorized chat ID allowlist |
-| `HN_LINK_API_KEY` | ✅ (API mode) | `""` | Authentication token for Flask REST endpoints |
-| `FLASK_HOST` | Optional | `127.0.0.1` | IP interface to bind Flask API server |
-| `FLASK_PORT` | Optional | `5000` | Port for Flask API server |
-| `FLASK_DEBUG` | Optional | `false` | Enable Flask debug mode (keep false in production) |
-| `HN_LINK_DB_PATH` | Optional | `post_history.db` | Path to SQLite database file |
+### Mode 1: Standalone CLI Pipeline
+
+The standalone CLI is safe by default and will not contact LinkedIn without explicit flags.
+
+```bash
+# Preview drafts in terminal and save to pending_posts.json (Safe Default):
+python -m scripts.run_pipeline --count 3
+
+# Explicit dry run:
+python -m scripts.run_pipeline --dry-run
+
+# Interactive publishing (requires terminal TTY for individual post-by-post confirmation):
+python -m scripts.run_pipeline --publish
+
+# Check CLI version:
+python -m scripts.run_pipeline --version
+```
+
+> [!IMPORTANT]
+> The `--dry-run` and `--publish` flags are mutually exclusive. Passing both will raise an argument error. In non-interactive environments (e.g. cron, background pipes), `--publish` halts execution immediately to prevent unauthorized posting.
 
 ---
 
-## Run
+### Mode 2: Telegram Approval Bot
 
-### 1. Interactive Telegram Bot
+Run the dedicated human-in-the-loop review bot:
+
 ```bash
 python src/telegram_bot.py
 ```
-*Note: Make sure your Telegram user ID is listed in `TELEGRAM_ALLOWED_USERS` in `.env` (obtain your ID via @userinfobot).*
 
-### 2. Standalone CLI Pipeline
-```bash
-# Safe preview mode (DEFAULT - does NOT post to LinkedIn):
-python -m scripts.run_pipeline --count 3
+#### Bot Commands
 
-# Display version:
-python -m scripts.run_pipeline --version
+| Command | Arguments | Description |
+| :--- | :--- | :--- |
+| `/start` | None | Displays bot information and available commands |
+| `/fetch` | None | Fetches top stories and generates 3 drafts for review |
+| `/fetch [N]`| `1 <= N <= 10` | Generates `N` drafts for review |
+| `/pending` | None | Lists unapproved drafts with inline action buttons |
+| `/status` | None | Reports bot uptime, database state, and credential status |
+| `/history` | None | Displays count of published stories recorded in SQLite |
 
-# Interactive review and publishing (requires [y/N] confirmation for each post):
-python -m scripts.run_pipeline --publish
+#### Concurrency & Race Protection
+Each post includes inline `[ ✅ Post to LinkedIn ]` and `[ ⏭️ Skip ]` buttons. When an approved administrator clicks `Approve`, the post transitions atomically from `pending` to `publishing` in SQLite. Concurrently clicked buttons or replay attempts are rejected immediately.
 
-# Note: --publish and --dry-run are mutually exclusive. Passing both will raise an error.
-```
+---
 
-### 3. Flask API Server
+### Mode 3: Flask REST API & Webhooks
+
+Launch the authenticated microservice:
+
 ```bash
 python api/app.py
 ```
-*Endpoints require `Authorization: Bearer <token>` or `X-API-Key: <token>`.*
 
----
+Defaults to binding on `127.0.0.1:5000` with `debug=False`.
 
-# 📱 Telegram Commands
+#### API Endpoints
 
-| Command | Description |
-| ------- | ----------- |
-| `/start` | Display bot commands and welcome banner |
-| `/fetch` | Generate 3 LinkedIn posts and persist for review |
-| `/fetch N` | Generate N posts (max 10) |
-| `/pending` | List unapproved drafts stored in SQLite database |
-| `/status` | Check API credentials, pending post count, and bot health |
-| `/history` | View total published story statistics |
+| Method | Endpoint | Auth Required | Description |
+| :--- | :--- | :---: | :--- |
+| `GET` | `/health` | No | Health check returning status and version |
+| `POST` | `/pipeline/fetch-and-generate` | Yes | Ingests stories, extracts content, and returns drafts |
+| `POST` | `/pipeline/post-to-linkedin` | Yes | Atomically claims and publishes approved content |
 
----
+#### Authentication
+All `/pipeline/*` endpoints require header-based authentication:
+- `Authorization: Bearer <HN_LINK_API_KEY>` or
+- `X-API-Key: <HN_LINK_API_KEY>`
 
-# 📂 Project Structure
+> [!WARNING]
+> Authentication tokens supplied in URL query parameters (e.g., `?token=...`) are rejected with `HTTP 400 Bad Request` to prevent credential exposure in server and proxy access logs.
 
-```text
-HNLINK/
-│
-├── src/
-│   ├── telegram_bot.py
-│   ├── hn_fetcher.py
-│   ├── content_extractor.py
-│   ├── post_generator.py
-│   ├── linkedin_poster.py
-│   └── history_tracker.py
-│
-├── config/
-│   └── settings.py
-│
-├── scripts/
-│   └── run_pipeline.py
-│
-├── assets/
-│   └── demo.gif
-│
-├── Dockerfile
-├── requirements.txt
-└── README.md
-```
-
----
-
-# ☁️ Deployment
-
-## Hugging Face Spaces (Recommended)
-
-1. Fork this repository
-2. Create a Docker Space
-3. Add environment variables as Secrets
-4. Push your code
-
-Your bot stays online 24/7 for free.
-
----
-
-## Docker
+#### Example: Publish Approved Content
 
 ```bash
-docker build -t hnlink .
-
-docker run --env-file .env hnlink
+curl -X POST http://127.0.0.1:5000/pipeline/post-to-linkedin \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "hn_id": 40123456,
+    "text": "Engineers are rethinking microservices architecture...\n\nKey takeaways:\n- Reduced latency\n- Simplified tracing",
+    "article_url": "https://example.com/article",
+    "article_title": "Rethinking Microservices"
+  }'
 ```
 
----
-
-# 🎯 Perfect For
-
-* Software Engineers
-* Indie Hackers
-* Startup Founders
-* DevRel Teams
-* Technical Writers
-* AI Content Creators
-* Open Source Maintainers
+- **HTTP 200:** Post published successfully with returned LinkedIn URN.
+- **HTTP 400:** Missing body text, non-positive `hn_id`, or missing `idempotency_key`.
+- **HTTP 409:** Post identifier is already claimed or published.
+- **HTTP 504:** Outbound request to LinkedIn timed out. State is marked as `reconciliation_needed` to prevent duplicate publishing.
 
 ---
 
-# 🗺 Roadmap
+### Mode 4: Docker Deployment
 
-* [ ] Reddit support
-* [ ] Product Hunt support
-* [ ] RSS feeds
-* [ ] Multi-language generation
-* [ ] Multiple LinkedIn accounts
-* [ ] Scheduled publishing
-* [ ] Analytics dashboard
-* [ ] Custom AI prompts
-* [ ] Team collaboration
-* [ ] Web dashboard
+Build and run the containerized service:
 
----
+```bash
+# Build Docker image:
+docker build -t hnlink:latest .
 
-# 🤝 Contributing
+# Run with local environment file and persistent database volume:
+docker run -d \
+  --name hnlink \
+  --env-file .env \
+  -p 7860:7860 \
+  -v $(pwd)/post_history.db:/app/post_history.db \
+  hnlink:latest
+```
 
-Contributions are welcome.
-
-If you have an idea, bug fix, or feature request:
-
-1. Fork the repository
-2. Create a feature branch
-3. Commit your changes
-4. Open a Pull Request
-
-Every contribution is appreciated.
+The container exposes port `7860`, which hosts an internal HTTP keep-alive health server compatible with Hugging Face Spaces and container orchestrators.
 
 ---
 
-# ❓ FAQ
+## Security Architecture
 
-### Is OpenRouter free?
+### 1. Authenticated Credential Encryption (AES-256-GCM)
+Rotated OAuth tokens are persisted using `SecureCredentialStore` (`src/credential_store.py`):
+- **Algorithm:** AES-256-GCM (NIST SP 800-38D) with standard 128-bit authentication tags.
+- **Nonce Freshness:** Cryptographically fresh 12-byte random nonces (`os.urandom(12)`) per write operation.
+- **Domain Separation:** Authenticated Additional Data (`HN-LINK-CREDENTIALS-V2`) binds ciphertext to the version 2 format.
+- **Filesystem Permissions:** Restricts file access permissions to owner-only (`0600` / `S_IRUSR | S_IWUSR`) with atomic replacement via temporary files.
+- **Key Management:**
+  - In desktop environments, encryption keys are automatically generated and stored in genuine OS Keyrings (macOS Keychain, Linux SecretService, Windows Credential Manager).
+  - In headless deployments (Docker, servers), keys are provided via `HN_LINK_ENCRYPTION_KEY`.
+  - Insecure keyring backends are rejected, and the store fails closed if keys are unconfigured.
 
-Yes.
-
-The free tier is enough for testing and light usage.
-
----
-
-### Does HNLINK publish automatically?
-
-No.
-
-Every generated post must be approved inside Telegram.
-
----
-
-### Can I use another AI model?
-
-Yes.
-
-Any model available through OpenRouter can be used.
-
----
-
-### Can I customize the prompt?
-
-Absolutely.
-
-Simply edit the prompt inside `post_generator.py`.
+### 2. State & Concurrency Control
+- **Database Engine:** Embedded SQLite in WAL mode (`PRAGMA journal_mode = WAL;`, `busy_timeout = 15000;`).
+- **Connection Management:** Connection context managers ensure guaranteed `conn.close()` inside `finally` blocks, eliminating resource leaks.
+- **Input Sanitization:** Enforces hard boundary truncation on external inputs:
+  - Story Titles: 500 characters
+  - Story URLs: 2,048 characters
+  - Post Content: 25,000 characters
+  - Error Strings: 2,000 characters
+  - Idempotency Keys: 255 characters
 
 ---
 
-### Does it repost the same article?
+## Configuration Reference
 
-No.
-
-Published stories are stored in SQLite to prevent duplicates.
-
----
-
-# 📄 License
-
-Released under the MIT License.
-
-Use it for personal or commercial projects.
-
----
-
-<div align="center">
-
-## ⭐ Support the Project
-
-If HNLINK saves you time or helps you stay consistent on LinkedIn, consider giving the repository a star.
-
-It helps more developers discover the project.
-
-<p>
-
-<a href="https://github.com/Lumacodes/HNLINK">
-<img src="https://img.shields.io/github/stars/Lumacodes/HNLINK?style=for-the-badge"/>
-</a>
-
-<a href="https://ko-fi.com/lumacodes">
-<img src="https://img.shields.io/badge/Support-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white"/>
-</a>
-
-</p>
-
-### Built with ☕, Python, and too much time spent reading Hacker News.
-
-**Made by [Luma](https://github.com/Lumacodes)**
-
-</div>
+| Variable | Type | Default | Required For | Description |
+| :--- | :--- | :--- | :---: | :--- |
+| `OPENROUTER_API_KEY` | String | *None* | Yes | API key for OpenRouter AI inference |
+| `OPENROUTER_MODEL` | String | `deepseek/deepseek-v4-flash:free` | No | Primary LLM model identifier |
+| `LINKEDIN_ACCESS_TOKEN`| String | `""` | Publishing | OAuth 2.0 user access token (60-day expiry) |
+| `LINKEDIN_PERSON_URN` | String | `""` | Publishing | LinkedIn member URN (`urn:li:person:<id>`) |
+| `LINKEDIN_REFRESH_TOKEN`| String| `""` | Optional | OAuth refresh token for automated renewal |
+| `LINKEDIN_CLIENT_ID` | String | `""` | Optional | LinkedIn Developer App Client ID |
+| `LINKEDIN_CLIENT_SECRET`| String| `""` | Optional | LinkedIn Developer App Client Secret |
+| `HN_LINK_CREDENTIALS_FILE`| Path | `.credentials_store.json`| No | Location of the encrypted credential store |
+| `HN_LINK_ENCRYPTION_KEY`| String| `""` | Headless | 32-byte hex key for AES-256-GCM encryption at rest |
+| `HN_LINK_API_KEY` | String | `""` | API Mode | Secret token for `/pipeline/*` HTTP endpoints |
+| `FLASK_HOST` | String | `127.0.0.1` | No | Network interface for the Flask server |
+| `FLASK_PORT` | Integer| `5000` | No | Port for the Flask server |
+| `FLASK_DEBUG` | Boolean| `false` | No | Debug mode flag (enforces production safety) |
+| `TELEGRAM_BOT_TOKEN` | String | `""` | Bot Mode | Telegram bot token from @BotFather |
+| `TELEGRAM_ALLOWED_USERS`| String | `""` | Bot Mode | Comma-separated user IDs permitted to interact with the bot |
+| `TELEGRAM_ALLOWED_CHATS`| String | `""` | Optional | Comma-separated group/channel IDs permitted |
+| `HN_LINK_DB_PATH` | Path | `post_history.db` | No | Custom path override for the SQLite database |
+| `HN_TOP_STORIES_COUNT`| Integer| `15` | No | Number of top stories sampled from Firebase |
+| `HN_RANDOM_RISING_COUNT`| Integer| `5` | No | Number of rising stories sampled from Firebase |
+| `HN_MIN_SCORE` | Integer| `50` | No | Minimum upvote threshold required for stories |
+| `CONTENT_MAX_CHARS` | Integer| `8000` | No | Maximum characters parsed from target articles |
+| `POSTS_TO_GENERATE` | Integer| `3` | No | Default count of drafts created per execution |
