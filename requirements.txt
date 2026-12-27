@@ -7,3 +7,5 @@ openai>=1.30.0
 flask>=3.0.0
 tenacity>=8.2.0
 python-telegram-bot>=21.0
+cryptography>=42.0.0
+keyring>=24.0.0
